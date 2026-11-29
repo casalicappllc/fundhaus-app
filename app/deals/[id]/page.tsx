@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { STAGES, money, type Deal, type DealDocument, type Lender, type Submission } from '@/lib/types';
+import { STAGES, money, personName, type Deal, type DealDocument, type Lender, type Submission, type TeamMember } from '@/lib/types';
 import { matchAll, paperGrade } from '@/lib/matching';
 import DealForm from '@/components/DealForm';
 import Documents, { removeDealFiles } from '@/components/Documents';
@@ -31,6 +31,13 @@ export default function DealPage() {
   // Lender name to start a new offer for ('' = blank form); null = nothing asked.
   const [offerFor, setOfferFor] = useState<string | null>(null);
   const offerHandled = useCallback(() => setOfferFor(null), []);
+  // Admins see an "Assigned to" picker with everyone on the team.
+  const [team, setTeam] = useState<TeamMember[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    supabase.rpc('is_admin').then(({ data }) => setIsAdmin(data === true));
+    supabase.from('team').select('email, name, role, added_at').order('name').then(({ data }) => setTeam((data ?? []) as TeamMember[]));
+  }, []);
 
   const load = useCallback(async () => {
     const [d, l, s] = await Promise.all([
@@ -55,6 +62,8 @@ export default function DealPage() {
   const matches = matchAll(deal, lenders);
   const subFor = (lid: string) => subs.find(s => s.lender_id === lid);
   const setStage = (stage: string) => run(supabase.from('deals').update({ stage }).eq('id', deal.id));
+  const assign = (email: string) => run(supabase.from('deals').update({ assigned_to: email }).eq('id', deal.id));
+  const assignee = (deal.assigned_to ?? '').toLowerCase();
   const submit = async (lid: string) => {
     if (deal.datamerch_status === 'hit' && !window.confirm(`${deal.business} has records on DataMerch. Submit to this lender anyway?`)) return;
     await run(supabase.from('submissions').insert({ deal_id: deal.id, lender_id: lid }));
@@ -87,6 +96,12 @@ export default function DealPage() {
           <select style={{ width: 'auto' }} value={deal.stage} onChange={e => setStage(e.target.value)}>
             {STAGES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
           </select>
+          {isAdmin && team.length > 0 && (
+            <select style={{ width: 'auto' }} value={assignee} onChange={e => assign(e.target.value)} aria-label="Assigned to">
+              {!team.some(m => m.email.toLowerCase() === assignee) && <option value={assignee}>Assigned to: {assignee || 'nobody'}</option>}
+              {team.map(m => <option key={m.email} value={m.email.toLowerCase()}>Assigned to: {personName(m)}</option>)}
+            </select>
+          )}
           <button className="btn solid" onClick={() => setOfferFor('')}>+ Add offer</button>
           {deal.stage !== 'declined' && deal.stage !== 'funded' && <button className="btn flat" onClick={() => setStage('declined')}>Declined / Dead</button>}
           <button className="btn flat" onClick={() => setEditing(true)}>Edit</button>

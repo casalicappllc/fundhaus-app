@@ -2,6 +2,7 @@
 // Runs on the server so the Anthropic key never reaches the browser. Every database and file read
 // goes through the signed-in user's own Supabase session, so the team-only rules still apply.
 import { createClient } from '@supabase/supabase-js';
+import { fileStore } from '@/lib/file-store';
 import { DOCS_BUCKET, type Deal, type DealDocument } from '@/lib/types';
 import { EXTRACT_PROMPT, EXTRACT_TOOL, mergeExtractions, planBatches, planRenames, planUpdate, statementSortKey, type AutoSummary, type Extraction } from '@/lib/autofill';
 
@@ -83,7 +84,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const toBlocks = async (doc: DealDocument): Promise<Block[] | null> => {
       const ext = (doc.file_name.split('.').pop() ?? '').toLowerCase();
       const label = doc.kind === 'application' ? `Application: ${doc.file_name}` : `Bank statement [${refOf.get(doc.id)}]: ${doc.file_name}`;
-      const file = await db.storage.from(DOCS_BUCKET).download(doc.storage_path);
+      const file = await fileStore(db).storage.from(DOCS_BUCKET).download(doc.storage_path);
       if (file.error || !file.data) { skipped.push(`${doc.file_name} — couldn't open the stored file`); return null; }
       const buf = Buffer.from(await file.data.arrayBuffer());
       if (ext === 'pdf') return [{ type: 'document', title: label, source: { type: 'base64', media_type: 'application/pdf', data: buf.toString('base64') } }];

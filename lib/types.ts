@@ -16,7 +16,21 @@ export type Deal = {
   auto_error?: string | null; auto_summary?: import('./autofill.ts').AutoSummary | null;
   ein?: string | null; datamerch_status?: 'clear' | 'hit' | 'error' | 'no_ein' | null;
   datamerch_checked_at?: string | null; datamerch_result?: import('./datamerch.ts').DmResult | null;
+  assigned_to?: string | null; // team member email; Reps only see deals assigned to them
 };
+
+/** Roles on the Team page. Admin: every deal + manages the team. Team Leader and Rep: only their own deals (Reps can't open documents). */
+export const ROLES: [Role, string, string][] = [
+  ['admin', 'Admin', 'Sees every deal, assigns deals to people, and manages the team'],
+  ['team_leader', 'Team Leader', 'Sees only their own deals; can open and download documents'],
+  ['rep', 'Rep', 'Sees only their own deals; can upload documents but not open or download them'],
+];
+export type Role = 'admin' | 'team_leader' | 'rep';
+export type TeamMember = { email: string; name: string | null; role: Role; added_at: string };
+export const roleName = (r: string | null | undefined) => ROLES.find(([k]) => k === r)?.[1] ?? 'Rep';
+/** "Frank Savage", or the part of the email before the @. */
+export const personName = (m: Pick<TeamMember, 'email' | 'name'> | undefined, email?: string | null) =>
+  m?.name || (m?.email ?? email ?? '').split('@')[0] || '—';
 export type Submission = { id: string; deal_id: string; lender_id: string; status: string; created_at: string;
   sent_at?: string | null; sent_to?: string[] | null; sent_by?: string | null; files_sent?: number | null };
 export type DealDocument = {

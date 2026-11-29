@@ -54,6 +54,9 @@ export default function Documents({ dealId, onChange }: { dealId: string; onChan
   const [err, setErr] = useState('');
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  // Reps can upload but can't open, download or delete stored files (the database enforces this too).
+  const [canOpen, setCanOpen] = useState(false);
+  useEffect(() => { supabase.rpc('can_open_files').then(({ data }) => setCanOpen(data === true)); }, []);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.from('documents').select('*').eq('deal_id', dealId).order('created_at', { ascending: false });
@@ -111,19 +114,21 @@ export default function Documents({ dealId, onChange }: { dealId: string; onChan
       {docs.map(d => (
         <div className="doc" key={d.id}>
           <div className="doc-main">
-            <button className="doc-name" onClick={() => open(d, false)} title="Open">{d.file_name}</button>
+            {canOpen ? <button className="doc-name" onClick={() => open(d, false)} title="Open">{d.file_name}</button> : <b className="doc-name">{d.file_name}</b>}
             <span>{size(d.size_bytes)} · {when(d.created_at)}{d.uploaded_by ? ' · ' + d.uploaded_by : ''}{d.original_name && d.original_name !== d.file_name ? ' · was ' + d.original_name : ''}</span>
           </div>
           <select className="doc-kind" value={d.kind} onChange={e => setDocKind(d, e.target.value)} aria-label={`Type of ${d.file_name}`}>
             {DOC_KINDS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
           </select>
-          <div className="doc-acts">
+          {canOpen && <div className="doc-acts">
             <button className="btn sm flat" onClick={() => open(d, true)}>Download</button>
             <button className="btn sm flat" onClick={() => remove(d)} aria-label={`Delete ${d.file_name}`}>Delete</button>
-          </div>
+          </div>}
         </div>
       ))}
-      {docs.length > 0 && <p className="note" style={{ marginTop: 10, fontSize: 12 }}>Bank statements and IDs hold account and personal details. Download them only to devices you trust.</p>}
+      {docs.length > 0 && <p className="note" style={{ marginTop: 10, fontSize: 12 }}>{canOpen
+        ? 'Bank statements and IDs hold account and personal details. Download them only to devices you trust.'
+        : 'You can upload documents and change their type. Opening and downloading them is for Admins and Team Leaders.'}</p>}
     </div>
   );
 }

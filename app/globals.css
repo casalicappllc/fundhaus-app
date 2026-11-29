@@ -155,3 +155,4 @@ tbody tr{cursor:pointer}tbody tr:hover{background:rgba(255,255,255,.03)}
 .send-res{font-size:13.5px;padding:8px 0;border-top:1px solid var(--line)}.send-res.ok b{color:var(--ok)}.send-res.no b{color:var(--bad)}
 .send-res span{color:var(--tx2)}
 @media(max-width:860px){.grid2,.form{grid-template-columns:1fr}.who span{display:none}}
+b.doc-name:hover{text-decoration:none}

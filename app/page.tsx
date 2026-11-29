@@ -7,7 +7,7 @@ import {
   type DragEndEvent, type DragStartEvent,
 } from '@dnd-kit/core';
 import { supabase } from '@/lib/supabase';
-import { STAGES, money, type Deal, type Lender } from '@/lib/types';
+import { STAGES, money, personName, type Deal, type Lender, type TeamMember } from '@/lib/types';
 import { matchAll, paperGrade } from '@/lib/matching';
 import { burden, leverageBand, type PositionLike } from '@/lib/positions';
 import DealForm from '@/components/DealForm';
@@ -19,6 +19,8 @@ export default function Pipeline() {
   const [deals, setDeals] = useState<Deal[] | null>(null);
   const [lenders, setLenders] = useState<Lender[]>([]);
   const [positions, setPositions] = useState<Pos[]>([]);
+  // Admins see every deal, so each card shows whose it is.
+  const [owners, setOwners] = useState<TeamMember[] | null>(null);
   const [err, setErr] = useState('');
   const [moveErr, setMoveErr] = useState('');
   const [adding, setAdding] = useState(false);
@@ -44,6 +46,11 @@ export default function Pipeline() {
       if (d.error || l.error) { setErr((d.error ?? l.error)!.message); return; }
       setDeals(d.data as Deal[]); setLenders(l.data as Lender[]);
       if (!p.error) setPositions((p.data ?? []).map(x => ({ ...x, payment: Number(x.payment) })));
+      const admin = await supabase.rpc('is_admin');
+      if (admin.data === true) {
+        const t = await supabase.from('team').select('email, name, role, added_at');
+        if (!t.error && (t.data ?? []).length > 1) setOwners(t.data as TeamMember[]);
+      }
     })();
   }, []);
 
@@ -80,7 +87,8 @@ export default function Pipeline() {
   const justDragged = () => Date.now() - lastDrag.current < 300;
 
   const dragging = dragId ? deals.find(d => d.id === dragId) : null;
-  const cardInfo = (d: Deal) => ({ d, lenders, positions: positions.filter(x => x.deal_id === d.id) });
+  const ownerOf = (d: Deal) => owners ? personName(owners.find(m => m.email.toLowerCase() === (d.assigned_to ?? '').toLowerCase()), d.assigned_to) : null;
+  const cardInfo = (d: Deal) => ({ d, lenders, positions: positions.filter(x => x.deal_id === d.id), owner: ownerOf(d) });
 
   return (
     <>
@@ -130,7 +138,7 @@ function Column({ id, title, count, children }: { id: string; title: string; cou
   );
 }
 
-type CardProps = { d: Deal; lenders: Lender[]; positions: Pos[] };
+type CardProps = { d: Deal; lenders: Lender[]; positions: Pos[]; owner?: string | null };
 
 function DraggableCard({ justDragged, ...p }: CardProps & { justDragged: () => boolean }) {
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: p.d.id });
@@ -144,7 +152,7 @@ function DraggableCard({ justDragged, ...p }: CardProps & { justDragged: () => b
   );
 }
 
-function CardBody({ d, lenders, positions }: CardProps) {
+function CardBody({ d, lenders, positions, owner }: CardProps) {
   const g = paperGrade(d); const fit = matchAll(d, lenders).filter(m => m.pass).length;
   const lev = burden(positions, d.monthly_revenue);
   const band = lev.count ? leverageBand(lev.pct) : null;
@@ -161,6 +169,7 @@ function CardBody({ d, lenders, positions }: CardProps) {
         <span className={`tag ${fit ? 'a' : 'c'}`}>{fit} fit</span>
         {d.datamerch_status === 'hit' && <span className="tag c">DataMerch hit</span>}
         {d.datamerch_status === 'clear' && <span className="tag a">DM clear</span>}
+        {owner && <span className="tag auto">{owner}</span>}
       </div>
     </>
   );

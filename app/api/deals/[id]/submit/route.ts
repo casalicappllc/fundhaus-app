@@ -3,6 +3,7 @@
 // Too much for one email (several accounts) goes as part 1 of N, part 2 of N ..., threaded together.
 // Database and file access go through the signed-in user's own Supabase session (team-only rules apply).
 import { createClient } from '@supabase/supabase-js';
+import { fileStore } from '@/lib/file-store';
 import nodemailer from 'nodemailer';
 import { DOCS_BUCKET, type Deal, type DealDocument, type Lender, type Submission } from '@/lib/types';
 import { MAX_EMAIL_PARTS, packAttachments, partEmail, personalize, recipients } from '@/lib/submit';
@@ -64,7 +65,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   const files = new Map<string, Buffer>();
   for (const doc of wanted) {
-    const f = await db.storage.from(DOCS_BUCKET).download(doc.storage_path);
+    const f = await fileStore(db).storage.from(DOCS_BUCKET).download(doc.storage_path);
     if (f.error || !f.data) return fail(500, `Couldn't open ${doc.file_name}: ${f.error?.message ?? 'missing file'}`);
     files.set(doc.id, Buffer.from(await f.data.arrayBuffer()));
   }
