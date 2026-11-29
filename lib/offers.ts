@@ -5,6 +5,7 @@ export type Offer = {
   amount: number; buy_rate: number | null; sell_rate: number | null;
   term_freq: 'daily' | 'weekly' | null; term_count: number | null; // e.g. 120 daily payments, or 26 weekly
   payment?: number | null; // the daily or weekly payment the lender quoted; worked out from the term when blank
+  bank_fee?: number | null; // fee the lender takes out of the funding; the merchant nets amount - bank fee
   notes: string | null; created_by: string | null; created_at: string;
 };
 

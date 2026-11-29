@@ -28,7 +28,7 @@ export default function Offers({ deal, lenders, subs, onChange, addFor, onAddHan
   const load = useCallback(async () => {
     const { data, error } = await supabase.from('offers').select('*').eq('deal_id', deal.id).order('created_at');
     if (error) { setErr(/offers/.test(error.message) && /find|exist/i.test(error.message) ? 'Offers need a one-time database update (supabase/migration-2026-11-24-offers.sql).' : error.message); return; }
-    setRows((data ?? []).map(o => ({ ...o, amount: Number(o.amount), buy_rate: o.buy_rate == null ? null : Number(o.buy_rate), sell_rate: o.sell_rate == null ? null : Number(o.sell_rate), payment: o.payment == null ? null : Number(o.payment) })) as Offer[]);
+    setRows((data ?? []).map(o => ({ ...o, amount: Number(o.amount), buy_rate: o.buy_rate == null ? null : Number(o.buy_rate), sell_rate: o.sell_rate == null ? null : Number(o.sell_rate), payment: o.payment == null ? null : Number(o.payment), bank_fee: o.bank_fee == null ? null : Number(o.bank_fee) })) as Offer[]);
   }, [deal.id]);
   useEffect(() => { load(); }, [load]);
 
@@ -40,6 +40,8 @@ export default function Offers({ deal, lenders, subs, onChange, addFor, onAddHan
     if (!name) { setErr('Add the lender.'); return; }
     if (!amount) { setErr('Add the offer amount.'); return; }
     const pay = parseNum(f.get('payment'));
+    const fee = parseNum(f.get('bank_fee'));
+    if (fee != null && fee >= amount) { setErr('The bank fee is more than the offer amount.'); return; }
     const freq = f.get('term_freq') === 'weekly' ? 'weekly' as const : 'daily' as const;
     const countRaw = String(f.get('term_count') ?? '').trim();
     const count = countRaw ? Math.round(parseNum(countRaw) ?? 0) : null;
@@ -50,7 +52,8 @@ export default function Offers({ deal, lenders, subs, onChange, addFor, onAddHan
     const lender = lenders.find(l => l.name.trim().toLowerCase() === name.toLowerCase());
     const row = {
       lender_id: lender?.id ?? null, lender_name: lender?.name ?? name, amount: Math.round(amount * 100) / 100,
-      buy_rate: buy, sell_rate: sell, term_freq: freq, term_count: count, payment: pay == null ? null : Math.round(pay * 100) / 100, notes: String(f.get('notes') ?? '').trim() || null,
+      buy_rate: buy, sell_rate: sell, term_freq: freq, term_count: count, payment: pay == null ? null : Math.round(pay * 100) / 100,
+      bank_fee: fee == null ? null : Math.round(fee * 100) / 100, notes: String(f.get('notes') ?? '').trim() || null,
     };
     const isNew = editing === 'new';
     const { data: u } = await supabase.auth.getUser();
@@ -81,11 +84,11 @@ export default function Offers({ deal, lenders, subs, onChange, addFor, onAddHan
         <h3>Offers{rows.length > 0 && ` — ${rows.length}`}</h3>
         {!editing && <button className="btn solid" onClick={() => { setPreset(''); setErr(''); setEditing('new'); }}>+ Add offer</button>}
       </div>
-      {rows.length === 0 && !editing && <p className="note">No offers yet. When a lender comes back, press <b>+ Add offer</b> and put in the amount, buy rate, sell rate, term (daily or weekly) and payment.</p>}
+      {rows.length === 0 && !editing && <p className="note">No offers yet. When a lender comes back, press <b>+ Add offer</b> and put in the amount, buy rate, sell rate, term (daily or weekly), payment and any bank fee.</p>}
       {rows.length > 0 && (
         <div className="tablewrap">
           <table>
-            <thead><tr><th>Lender</th><th>Amount</th><th>Buy rate</th><th>Sell rate</th><th>Term</th><th>Payment</th><th>Payback</th><th>Spread</th><th /></tr></thead>
+            <thead><tr><th>Lender</th><th>Amount</th><th>Buy rate</th><th>Sell rate</th><th>Term</th><th>Payment</th><th>Bank fee</th><th>Payback</th><th>Spread</th><th /></tr></thead>
             <tbody>
               {rows.map(o => {
                 const m = offerMath(o);
@@ -97,6 +100,7 @@ export default function Offers({ deal, lenders, subs, onChange, addFor, onAddHan
                     <td>{showRate(o.sell_rate)}</td>
                     <td>{showTerm(o)}</td>
                     <td>{m.payment == null ? '—' : <><b>{cents(m.payment)}{o.term_freq === 'weekly' ? '/wk' : '/day'}</b>{m.estimated && <small>worked out</small>}</>}</td>
+                    <td>{o.bank_fee ? <>{cents(o.bank_fee)}<small>net {cents(Math.round((o.amount - o.bank_fee) * 100) / 100)}</small></> : '—'}</td>
                     <td>{m.payback == null ? '—' : whole(m.payback)}</td>
                     <td>{m.spread == null ? '—' : <>{whole(m.spread)}<small>{m.points} pts</small></>}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
@@ -125,6 +129,7 @@ export default function Offers({ deal, lenders, subs, onChange, addFor, onAddHan
                 <select name="term_freq" defaultValue={cur?.term_freq ?? 'daily'} aria-label="Daily or weekly" style={{ width: 'auto' }}><option value="daily">Daily</option><option value="weekly">Weekly</option></select>
               </div></div>
             <div><label>Payment ($, per day or week)</label><input name="payment" inputMode="decimal" defaultValue={cur?.payment ?? ''} placeholder="blank = worked out from the term" /></div>
+            <div><label>Bank fee ($)</label><input name="bank_fee" inputMode="decimal" defaultValue={cur?.bank_fee ?? ''} placeholder="blank = no fee" /></div>
             <div><label>Notes</label><input name="notes" defaultValue={cur?.notes ?? ''} placeholder="optional — stips, fees…" /></div>
           </div>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
