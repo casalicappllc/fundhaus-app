@@ -14,7 +14,7 @@ const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
 const MAX_BATCH_BYTES = 20 * 1024 * 1024; // Anthropic takes up to 32 MB per request; files grow by a third when encoded
 const MAX_BATCH_FILES = 2;                 // statements per request: small requests read fast, and they run side by side
 const MAX_STATEMENTS = 40;                 // e.g. 5 accounts x 8 months
-const PARALLEL = 4;
+const PARALLEL = 5;
 // Vercel stops this route at 300 s. Stop a little before that so the deal is marked failed (with a Try again button)
 // instead of being left on "reading" forever.
 const TIME_BUDGET_MS = 270_000;
@@ -105,7 +105,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const today = new Date();
     // The application is read on its own, and the statements two at a time, all side by side. One big request
     // with every file in it took minutes; small ones finish in well under a minute each.
-    const stmtBatches = planBatches(stmtDocs, Math.max(MAX_BATCH_BYTES - appBytes, 4 * 1024 * 1024), MAX_BATCH_FILES);
+    // Up to 8 statements: one per request (fastest). More than that: two per request, so it still fits in the time limit.
+    const stmtBatches = planBatches(stmtDocs, Math.max(MAX_BATCH_BYTES - appBytes, 4 * 1024 * 1024), stmtDocs.length <= 8 ? 1 : MAX_BATCH_FILES);
     const batches: DealDocument[][] = [[], ...stmtBatches]; // batch 0 = application only
     let read = appDocs.length;
 
@@ -121,7 +122,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         : `These are some of the merchant's bank statements (${label}); the other statements and the application are read separately — leave every application field empty. `;
       blocks.push({ type: 'text', text: `${note}Today is ${today.toISOString().slice(0, 10)}. Read the files above and reply with the JSON.` });
       try {
-        const ex = await askClaude(key, blocks, deadline);
+        const ex = await askClaude(key, blocks, deadline, `deal ${id} ${label} (${group.map(g => g.file_name).join(', ') || 'application'})`);
         read += got;
         return [ex];
       } catch (e) {
@@ -180,7 +181,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   }
 }
 
-async function askClaude(key: string, content: Block[], deadline: number): Promise<Extraction> {
+async function askClaude(key: string, content: Block[], deadline: number, tag: string): Promise<Extraction> {
+  const t0 = Date.now();
   const body = JSON.stringify({
     model: MODEL, max_tokens: 16000, system: EXTRACT_PROMPT,
     // JSON outputs: the reply is constrained to this schema (newer models don't allow forcing a tool).
@@ -197,11 +199,14 @@ async function askClaude(key: string, content: Block[], deadline: number): Promi
         headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       });
     } catch (e) {
-      if (e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError')) throw new Error(TOO_SLOW);
+      if (e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError')) { console.log(`[reader] ${tag}: stopped at the time limit after ${((Date.now() - t0) / 1000).toFixed(1)}s`); throw new Error(TOO_SLOW); }
       throw e;
     }
+    if (!r.ok) console.log(`[reader] ${tag}: ${r.status} after ${((Date.now() - t0) / 1000).toFixed(1)}s, attempt ${attempt}`);
     if ((r.status === 429 || r.status === 529 || r.status >= 500) && attempt < 3 && deadline - Date.now() > attempt * 4000 + 30_000) { await new Promise(res => setTimeout(res, attempt * 4000)); continue; }
     const j = await r.json().catch(() => null);
+    // Timing for each read, to find slow files (Vercel → Logs).
+    console.log(`[reader] ${tag}: ${r.status} in ${((Date.now() - t0) / 1000).toFixed(1)}s, attempt ${attempt}, model ${j?.model ?? MODEL}, in ${j?.usage?.input_tokens ?? '?'} / out ${j?.usage?.output_tokens ?? '?'} tokens, stop ${j?.stop_reason ?? '-'}`);
     if (!r.ok) {
       const m: string = j?.error?.message ?? r.statusText;
       if (r.status === 401) throw new Error('The ANTHROPIC_API_KEY in Vercel was rejected. Check the key and redeploy.');
