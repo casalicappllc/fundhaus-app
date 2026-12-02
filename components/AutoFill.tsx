@@ -31,7 +31,9 @@ export default function AutoFill({ deal, docs, onDone }: { deal: Deal; docs: Dea
   const apps = docs?.filter(d => d.kind === 'application').length ?? 0;
   const stmts = docs?.filter(d => d.kind === 'bank_statement').length ?? 0;
   const ready = apps > 0 && stmts > 0;
-  const elsewhere = deal.auto_status === 'running' && !running; // started in another tab or by a teammate
+  // A read that started more than 5 minutes ago is dead (the server stops at 5 minutes), so offer Try again instead of spinning.
+  const stuck = deal.auto_status === 'running' && !!deal.auto_started_at && Date.now() - new Date(deal.auto_started_at).getTime() > 5.5 * 60 * 1000;
+  const elsewhere = deal.auto_status === 'running' && !running && !stuck; // started in another tab or by a teammate
   const newSince = deal.auto_generated_at && docs
     ? docs.filter(d => ['application', 'bank_statement'].includes(d.kind) && d.created_at > deal.auto_generated_at!).length : 0;
 
@@ -58,7 +60,7 @@ export default function AutoFill({ deal, docs, onDone }: { deal: Deal; docs: Dea
   const s = deal.auto_summary;
   const busy = running || elsewhere;
 
-  if (!s && !busy && !deal.auto_error && !err) return (
+  if (!s && !busy && !deal.auto_error && !err && !stuck) return (
     <div className="card auto">
       <h3>Fill in from documents</h3>
       <p className="note">Upload the application and the bank statements under Documents and this deal fills itself in — business details, monthly revenue, NSFs and current positions — then gets matched to your lenders.</p>
@@ -82,9 +84,9 @@ export default function AutoFill({ deal, docs, onDone }: { deal: Deal; docs: Dea
           </div>
         </div>
       )}
-      {!busy && (err || deal.auto_status === 'failed') && (
+      {!busy && (err || deal.auto_status === 'failed' || stuck) && (
         <div className="err" style={{ marginTop: 0, marginBottom: 12 }}>
-          {err || deal.auto_error} <button className="btn sm flat" style={{ marginLeft: 8 }} onClick={start} disabled={!ready}>Try again</button>
+          {err || (stuck ? "The last read didn't finish." : deal.auto_error)} <button className="btn sm flat" style={{ marginLeft: 8 }} onClick={start} disabled={!ready}>Try again</button>
         </div>
       )}
       {s && !busy && <>

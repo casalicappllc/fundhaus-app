@@ -12,11 +12,15 @@ export const maxDuration = 300;
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
 // Several accounts x several months is a lot of pages, so statements are read in batches (in parallel) and merged.
 const MAX_BATCH_BYTES = 20 * 1024 * 1024; // Anthropic takes up to 32 MB per request; files grow by a third when encoded
-const MAX_BATCH_FILES = 6;                 // statements per request, to stay well under the page limit
+const MAX_BATCH_FILES = 2;                 // statements per request: small requests read fast, and they run side by side
 const MAX_STATEMENTS = 40;                 // e.g. 5 accounts x 8 months
-const PARALLEL = 3;
+const PARALLEL = 4;
+// Vercel stops this route at 300 s. Stop a little before that so the deal is marked failed (with a Try again button)
+// instead of being left on "reading" forever.
+const TIME_BUDGET_MS = 270_000;
 const IMAGE: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
+const TOO_SLOW = "Reading these statements took too long and was stopped. Press Try again — if it keeps happening, check for one very long statement and split it into one PDF per month.";
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 /** The request was too many pages or tokens for one read; the caller splits the batch and tries again. */
 class TooMuch extends Error {}
@@ -59,6 +63,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (claim.error) return fail(500, claim.error.message);
   if (!claim.data?.length) return fail(409, 'These documents are already being read. Give it a minute.');
 
+  const deadline = Date.now() + TIME_BUDGET_MS;
   try {
     // Application first, then statements in name order (which keeps one bank's statements together).
     const skipped: string[] = [];
@@ -98,21 +103,25 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const appBytes = appDocs.reduce((n, x) => n + Number(x.size_bytes || 0), 0);
 
     const today = new Date();
-    const batches = planBatches(stmtDocs, Math.max(MAX_BATCH_BYTES - appBytes, 4 * 1024 * 1024), MAX_BATCH_FILES);
+    // The application is read on its own, and the statements two at a time, all side by side. One big request
+    // with every file in it took minutes; small ones finish in well under a minute each.
+    const stmtBatches = planBatches(stmtDocs, Math.max(MAX_BATCH_BYTES - appBytes, 4 * 1024 * 1024), MAX_BATCH_FILES);
+    const batches: DealDocument[][] = [[], ...stmtBatches]; // batch 0 = application only
     let read = appDocs.length;
 
-    // One request: the application rides with the first batch only. A batch that is still too many pages is halved and retried.
+    // A batch that is still too many pages is halved and retried.
     const runBatch = async (group: DealDocument[], first: boolean, label: string): Promise<Extraction[]> => {
       const blocks: Block[] = first ? [...appBlocks] : [];
       let got = 0;
       for (const doc of group) { const b = await toBlocks(doc); if (b) { blocks.push(...b); got++; } }
       if (!got && !first) return [];
-      const note = batches.length === 1 && group.length === stmtDocs.length ? ''
+      const note = first && !group.length
+        ? `This is the merchant's application only; the bank statements are read separately. Leave statements, positions and files empty and statement_business_name null. `
         : first ? `These are the application and some of the merchant's bank statements (${label}); the other statements are read separately. `
-        : `These are more bank statements for the same merchant (${label}). The application was read separately — leave every application field empty. `;
+        : `These are some of the merchant's bank statements (${label}); the other statements and the application are read separately — leave every application field empty. `;
       blocks.push({ type: 'text', text: `${note}Today is ${today.toISOString().slice(0, 10)}. Read the files above and reply with the JSON.` });
       try {
-        const ex = await askClaude(key, blocks);
+        const ex = await askClaude(key, blocks, deadline);
         read += got;
         return [ex];
       } catch (e) {
@@ -129,7 +138,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     await Promise.all(Array.from({ length: Math.min(PARALLEL, batches.length) }, async () => {
       while (next < batches.length) {
         const i = next++;
-        results[i] = await runBatch(batches[i], i === 0, `batch ${i + 1} of ${batches.length}`);
+        results[i] = await runBatch(batches[i], i === 0, i === 0 ? 'application' : `part ${i} of ${stmtBatches.length}`);
       }
     }));
     const ex = mergeExtractions(results.flat());
@@ -171,7 +180,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   }
 }
 
-async function askClaude(key: string, content: Block[]): Promise<Extraction> {
+async function askClaude(key: string, content: Block[], deadline: number): Promise<Extraction> {
   const body = JSON.stringify({
     model: MODEL, max_tokens: 16000, system: EXTRACT_PROMPT,
     // JSON outputs: the reply is constrained to this schema (newer models don't allow forcing a tool).
@@ -179,11 +188,19 @@ async function askClaude(key: string, content: Block[]): Promise<Extraction> {
     messages: [{ role: 'user', content }],
   });
   for (let attempt = 1; ; attempt++) {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST', body,
-      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    });
-    if ((r.status === 429 || r.status === 529 || r.status >= 500) && attempt < 3) { await new Promise(res => setTimeout(res, attempt * 4000)); continue; }
+    const left = deadline - Date.now();
+    if (left < 5000) throw new Error(TOO_SLOW);
+    let r: Response;
+    try {
+      r = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST', body, signal: AbortSignal.timeout(left),
+        headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      });
+    } catch (e) {
+      if (e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError')) throw new Error(TOO_SLOW);
+      throw e;
+    }
+    if ((r.status === 429 || r.status === 529 || r.status >= 500) && attempt < 3 && deadline - Date.now() > attempt * 4000 + 30_000) { await new Promise(res => setTimeout(res, attempt * 4000)); continue; }
     const j = await r.json().catch(() => null);
     if (!r.ok) {
       const m: string = j?.error?.message ?? r.statusText;
