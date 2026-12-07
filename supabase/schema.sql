@@ -319,3 +319,21 @@ $$;
 -- Offers follow the deal: only people who can see the deal see its offers.
 drop policy if exists offers_all on offers;
 create policy offers_all on offers for all to authenticated using (can_see_deal(deal_id)) with check (can_see_deal(deal_id));
+
+-- ISO partners (outside brokers / sales offices that send FundHaus deals). Safe to run more than once.
+create table if not exists isos (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  contact_name text,
+  email text,
+  phone text,
+  split_pct numeric,
+  agreement_signed boolean not null default false,
+  active boolean not null default true,
+  notes text,
+  created_at timestamptz not null default now()
+);
+alter table isos enable row level security;
+-- Everyone on the team can see and edit the ISO list (same as lenders).
+drop policy if exists isos_all on isos;
+create policy isos_all on isos for all to authenticated using (is_team()) with check (is_team());

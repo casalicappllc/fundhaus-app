@@ -6,6 +6,10 @@ export type Lender = {
   speed: string | null; excluded_industries: string[]; notes: string | null; active: boolean;
   submit_emails?: string[];
 };
+export type Iso = {
+  id: string; name: string; contact_name: string | null; email: string | null; phone: string | null;
+  split_pct: number | null; agreement_signed: boolean; active: boolean; notes: string | null; created_at: string;
+};
 export type Deal = {
   id: string; business: string; owner_name: string | null; phone: string | null; email: string | null;
   city: string | null; industry: string;

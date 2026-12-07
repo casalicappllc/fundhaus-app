@@ -46,7 +46,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     </div></div>
   );
 
-  const nav: [string, string][] = [['/', 'Pipeline'], ['/lenders', 'Lenders'], ['/team', 'Team']];
+  const nav: [string, string][] = [['/', 'Pipeline'], ['/lenders', 'Lenders'], ['/team', 'Team'], ['/isos', "ISO's"]];
   return (
     <>
       <header className="top">
