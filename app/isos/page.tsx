@@ -39,20 +39,22 @@ export default function Isos() {
         <div><h1>ISO&apos;s</h1><p>{isos.length} independent sales people · {active} active{missing > 0 && ` · ${missing} missing paperwork`}</p></div>
         <button className="btn solid" onClick={() => setEdit('new')}>Add ISO</button>
       </div>
+      {isos.length > 0 && <p className="note" style={{ margin: '0 0 12px' }}>Press <b>Upload paperwork</b> on a row to add the W-9, signed ISO agreement, driver&apos;s license and voided check.</p>}
       {isos.length === 0 ? <div className="card note">No ISO&apos;s yet. Add your independent sales people, then upload each one&apos;s W-9, driver&apos;s license and voided check.</div> :
       <div className="tablewrap"><table>
-        <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Split</th><th>Agreement</th><th>Paperwork</th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Split</th><th>Agreement</th><th>Paperwork</th><th></th></tr></thead>
         <tbody>{isos.map(i => (
           <tr key={i.id} onClick={() => setEdit(i)} style={{ opacity: i.active ? 1 : .45 }}>
             <td><b>{i.name}</b>{!i.active && ' (paused)'}<small>{[i.company, i.contact_name && `Contact: ${i.contact_name}`, i.notes].filter(Boolean).join(' · ')}</small></td>
             <td>{i.email ? <a href={`mailto:${i.email}`} onClick={e => e.stopPropagation()}>{i.email}</a> : '—'}</td>
             <td>{i.phone ? <a href={`tel:${i.phone}`} onClick={e => e.stopPropagation()}>{i.phone}</a> : '—'}</td>
             <td>{i.split_pct != null ? i.split_pct + '%' : '—'}</td>
-            <td>{i.agreement_signed ? <span className="tag a">Signed</span> : <span className="warn-txt">Not signed</span>}</td>
+            <td>{i.agreement_signed || docs.some(d => d.iso_id === i.id && d.kind === 'iso_agreement') ? <span className="tag a">Signed</span> : <span className="warn-txt">Not signed</span>}</td>
             <td><div className="tags" style={{ marginTop: 0 }}>{ISO_DOC_KINDS.map(([k, label]) => {
               const has = docs.some(d => d.iso_id === i.id && d.kind === k);
               return <span key={k} className={`tag ${has ? 'a' : 'c'}`}>{has ? '✓' : '✕'} {label}</span>;
             })}</div></td>
+            <td><button className="btn solid" style={{ whiteSpace: 'nowrap' }} onClick={e => { e.stopPropagation(); setEdit(i); }}>Upload paperwork</button></td>
           </tr>))}</tbody>
       </table></div>}
       {edit && <IsoForm iso={edit === 'new' ? undefined : edit} isAdmin={isAdmin}
@@ -74,7 +76,7 @@ function IsoForm({ iso: i, isAdmin, docs, onClose, onSaved, onDocs }: {
     const row = {
       name: String(f.get('name')).trim(), company: txt(f.get('company')), contact_name: txt(f.get('contact_name')),
       email: txt(f.get('email'))?.toLowerCase() ?? null, phone: txt(f.get('phone')),
-      split_pct: dec(f.get('split_pct')), agreement_signed: f.get('agreement_signed') === 'on',
+      split_pct: dec(f.get('split_pct')), agreement_signed: f.get('agreement_signed') === 'on' || docs.some(d => d.kind === 'iso_agreement'),
       active: f.get('active') === 'on', notes: txt(f.get('notes')),
     };
     const r = i ? await supabase.from('isos').update(row).eq('id', i.id).select().single()
@@ -94,9 +96,10 @@ function IsoForm({ iso: i, isAdmin, docs, onClose, onSaved, onDocs }: {
   };
   return (
     <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal">
-        <form onSubmit={save}>
-          <h2>{i ? i.name : 'Add ISO'}</h2>
+      <div className="modal wide">
+        {i && <><h2>{i.name}</h2><Paperwork iso={i} docs={docs} isAdmin={isAdmin} onChange={onDocs} /></>}
+        <form onSubmit={save} style={i ? { marginTop: 22, borderTop: '1px solid var(--line)', paddingTop: 16 } : undefined}>
+          {i ? <h3 style={{ margin: '0 0 12px' }}>Details</h3> : <h2>Add ISO</h2>}
           <div className="form">
             <div><label>Name</label><input name="name" required placeholder="Person or company" defaultValue={i?.name} /></div>
             <div><label>Company (if different)</label><input name="company" defaultValue={i?.company ?? ''} /></div>
@@ -117,7 +120,6 @@ function IsoForm({ iso: i, isAdmin, docs, onClose, onSaved, onDocs }: {
             <button className="btn solid" disabled={busy}>{busy ? 'Saving…' : i ? 'Save changes' : 'Save and add paperwork'}</button>
           </div>
         </form>
-        {i && <Paperwork iso={i} docs={docs} isAdmin={isAdmin} onChange={onDocs} />}
       </div>
     </div>
   );
@@ -144,6 +146,7 @@ function Paperwork({ iso, docs, isAdmin, onChange }: { iso: Iso; docs: IsoDoc[];
       if (up.error) { problems.push(`${file.name}: ${up.error.message}`); continue; }
       const row = await supabase.from('iso_docs').insert({ iso_id: iso.id, kind, file_name: file.name, storage_path: path, size_bytes: file.size, uploaded_by: u.user?.email ?? null });
       if (row.error) problems.push(`${file.name}: ${row.error.message}`);
+      else if (kind === 'iso_agreement') await supabase.from('isos').update({ agreement_signed: true }).eq('id', iso.id);
     }
     setBusy(''); const el = inputs.current[kind]; if (el) el.value = '';
     if (problems.length) setErr(problems.join(' · '));
@@ -166,7 +169,7 @@ function Paperwork({ iso, docs, isAdmin, onChange }: { iso: Iso; docs: IsoDoc[];
   };
 
   return (
-    <div style={{ marginTop: 22, borderTop: '1px solid var(--line)', paddingTop: 16 }}>
+    <div>
       <h3 style={{ margin: '0 0 4px' }}>Paperwork</h3>
       <p className="note" style={{ margin: 0 }}>PDF or photo, up to 25 MB.{isAdmin ? ' Only Admins can open these files.' : ' You can upload; only Admins can open these files.'}</p>
       {ISO_DOC_KINDS.map(([kind, label]) => {

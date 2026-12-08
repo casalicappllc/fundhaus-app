@@ -388,3 +388,7 @@ create policy iso_docs_open on storage.objects for select to authenticated
 drop policy if exists iso_docs_remove on storage.objects;
 create policy iso_docs_remove on storage.objects for delete to authenticated
   using (bucket_id = 'iso-docs' and public.is_admin());
+
+-- Signed ISO agreement gets its own upload slot too.
+alter table iso_docs drop constraint if exists iso_docs_kind_check;
+alter table iso_docs add constraint iso_docs_kind_check check (kind in ('w9','drivers_license','voided_check','iso_agreement'));

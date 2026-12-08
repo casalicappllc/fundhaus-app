@@ -11,7 +11,7 @@ export type Iso = {
   split_pct: number | null; agreement_signed: boolean; active: boolean; notes: string | null; created_at: string;
 };
 export type IsoDoc = { id: string; iso_id: string; kind: string; file_name: string; storage_path: string; size_bytes: number; uploaded_by: string | null; created_at: string };
-export const ISO_DOC_KINDS: [string, string][] = [['w9', 'W-9'], ['drivers_license', "Driver's license"], ['voided_check', 'Voided check']];
+export const ISO_DOC_KINDS: [string, string][] = [['w9', 'W-9'], ['iso_agreement', 'Signed ISO agreement'], ['drivers_license', "Driver's license"], ['voided_check', 'Voided check']];
 export const ISO_DOCS_BUCKET = 'iso-docs';
 export type Deal = {
   id: string; business: string; owner_name: string | null; phone: string | null; email: string | null;
