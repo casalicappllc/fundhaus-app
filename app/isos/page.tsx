@@ -9,6 +9,9 @@ const MAX_BYTES = 25 * 1024 * 1024;
 const TYPES: Record<string, string> = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', heic: 'image/heic', heif: 'image/heif', webp: 'image/webp' };
 const ACCEPT = Object.keys(TYPES).map(e => '.' + e).join(',');
 const when = (s: string) => new Date(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+/** The ISO company leads; the contact person sits underneath. Older rows may only have a name filled in. */
+const title = (i: Iso) => i.company?.trim() || i.name;
+const contact = (i: Iso) => i.contact_name?.trim() || (i.company?.trim() && i.name !== i.company ? i.name : null);
 
 /** Independent sales people (ISOs) who send deals in, with their W-9, driver's license and voided check. */
 export default function Isos() {
@@ -24,7 +27,7 @@ export default function Isos() {
       supabase.from('iso_docs').select('*').order('created_at'),
     ]);
     if (i.error) { setErr(i.error.message); return; }
-    setIsos(i.data as Iso[]); setDocs((d.data ?? []) as IsoDoc[]);
+    setIsos((i.data as Iso[]).sort((a, b) => title(a).localeCompare(title(b)))); setDocs((d.data ?? []) as IsoDoc[]);
   }, []);
   useEffect(() => { load(); supabase.rpc('is_admin').then(({ data }) => setIsAdmin(data === true)); }, [load]);
 
@@ -42,10 +45,12 @@ export default function Isos() {
       {isos.length > 0 && <p className="note" style={{ margin: '0 0 12px' }}>Press <b>Upload paperwork</b> on a row to add the W-9, signed ISO agreement, driver&apos;s license and voided check.</p>}
       {isos.length === 0 ? <div className="card note">No ISO&apos;s yet. Add your independent sales people, then upload each one&apos;s W-9, driver&apos;s license and voided check.</div> :
       <div className="tablewrap"><table>
-        <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Split</th><th>Agreement</th><th>Paperwork</th><th></th></tr></thead>
+        <thead><tr><th>ISO company</th><th>Email</th><th>Phone</th><th>Split</th><th>Agreement</th><th>Paperwork</th><th></th></tr></thead>
         <tbody>{isos.map(i => (
           <tr key={i.id} onClick={() => setEdit(i)} style={{ opacity: i.active ? 1 : .45 }}>
-            <td><b>{i.name}</b>{!i.active && ' (paused)'}<small>{[i.company, i.contact_name && `Contact: ${i.contact_name}`, i.notes].filter(Boolean).join(' · ')}</small></td>
+            <td><b>{title(i)}</b>{!i.active && ' (paused)'}
+              {contact(i) && <small>{contact(i)}</small>}
+              {i.notes && <small>{i.notes}</small>}</td>
             <td>{i.email ? <a href={`mailto:${i.email}`} onClick={e => e.stopPropagation()}>{i.email}</a> : '—'}</td>
             <td>{i.phone ? <a href={`tel:${i.phone}`} onClick={e => e.stopPropagation()}>{i.phone}</a> : '—'}</td>
             <td>{i.split_pct != null ? i.split_pct + '%' : '—'}</td>
@@ -74,7 +79,8 @@ function IsoForm({ iso: i, isAdmin, docs, onClose, onSaved, onDocs }: {
     e.preventDefault(); setBusy(true); setErr('');
     const f = new FormData(e.currentTarget);
     const row = {
-      name: String(f.get('name')).trim(), company: txt(f.get('company')), contact_name: txt(f.get('contact_name')),
+      // `name` mirrors the company so anything else that lists ISO's by name shows the company too.
+      name: String(f.get('company')).trim(), company: txt(f.get('company')), contact_name: txt(f.get('contact_name')),
       email: txt(f.get('email'))?.toLowerCase() ?? null, phone: txt(f.get('phone')),
       split_pct: dec(f.get('split_pct')), agreement_signed: f.get('agreement_signed') === 'on' || docs.some(d => d.kind === 'iso_agreement'),
       active: f.get('active') === 'on', notes: txt(f.get('notes')),
@@ -86,7 +92,7 @@ function IsoForm({ iso: i, isAdmin, docs, onClose, onSaved, onDocs }: {
     if (r.error) setErr(r.error.message); else onSaved(r.data as Iso, !i);
   };
   const remove = async () => {
-    if (!i || !window.confirm(`Delete ${i.name} and their uploaded paperwork? This can't be undone.`)) return;
+    if (!i || !window.confirm(`Delete ${title(i)} and their uploaded paperwork? This can't be undone.`)) return;
     if (docs.length) {
       const s = await supabase.storage.from(ISO_DOCS_BUCKET).remove(docs.map(d => d.storage_path));
       if (s.error) { setErr(s.error.message); return; }
@@ -97,13 +103,14 @@ function IsoForm({ iso: i, isAdmin, docs, onClose, onSaved, onDocs }: {
   return (
     <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal wide">
-        {i && <><h2>{i.name}</h2><Paperwork iso={i} docs={docs} isAdmin={isAdmin} onChange={onDocs} /></>}
+        {i && <><h2 style={contact(i) ? { marginBottom: 2 } : undefined}>{title(i)}</h2>
+          {contact(i) && <p className="note" style={{ margin: '0 0 14px' }}>{contact(i)}</p>}
+          <Paperwork iso={i} docs={docs} isAdmin={isAdmin} onChange={onDocs} /></>}
         <form onSubmit={save} style={i ? { marginTop: 22, borderTop: '1px solid var(--line)', paddingTop: 16 } : undefined}>
           {i ? <h3 style={{ margin: '0 0 12px' }}>Details</h3> : <h2>Add ISO</h2>}
           <div className="form">
-            <div><label>Name</label><input name="name" required placeholder="Person or company" defaultValue={i?.name} /></div>
-            <div><label>Company (if different)</label><input name="company" defaultValue={i?.company ?? ''} /></div>
-            <div><label>Contact name</label><input name="contact_name" defaultValue={i?.contact_name ?? ''} /></div>
+            <div><label>ISO company name</label><input name="company" required defaultValue={i ? title(i) : ''} /></div>
+            <div><label>Contact name</label><input name="contact_name" placeholder="Person you deal with" defaultValue={i ? contact(i) ?? '' : ''} /></div>
             <div><label>Phone</label><input name="phone" type="tel" defaultValue={i?.phone ?? ''} /></div>
             <div><label>Email</label><input name="email" type="email" defaultValue={i?.email ?? ''} /></div>
             <div><label>Commission split %</label><input name="split_pct" inputMode="decimal" placeholder="50" defaultValue={i?.split_pct ?? ''} /></div>
