@@ -12,10 +12,8 @@ export type Iso = {
 };
 export type IsoDoc = { id: string; iso_id: string; kind: string; file_name: string; storage_path: string; size_bytes: number; uploaded_by: string | null; created_at: string };
 export const ISO_DOC_KINDS: [string, string][] = [['w9', 'W-9'], ['iso_agreement', 'Signed ISO agreement'], ['drivers_license', "Driver's license"], ['voided_check', 'Voided check']];
-/** Optional extra slot: one file that holds both the signed ISO agreement and the driver's license. It counts for both. */
-export const ISO_OPTIONAL_DOC_KINDS: [string, string][] = [['agreement_and_license', "Signed agreement + driver's license (one file)"]];
-/** Which required paperwork an optional upload also covers. */
-export const ISO_DOC_COVERS: Record<string, string[]> = { agreement_and_license: ['iso_agreement', 'drivers_license'] };
+/** Extra upload spot for anything else. It never counts as missing paperwork. */
+export const ISO_OPTIONAL_DOC_KINDS: [string, string][] = [['optional', 'Optional']];
 export const ISO_DOCS_BUCKET = 'iso-docs';
 export type Deal = {
   id: string; business: string; owner_name: string | null; phone: string | null; email: string | null;

@@ -393,6 +393,6 @@ create policy iso_docs_remove on storage.objects for delete to authenticated
 alter table iso_docs drop constraint if exists iso_docs_kind_check;
 alter table iso_docs add constraint iso_docs_kind_check check (kind in ('w9','drivers_license','voided_check','iso_agreement'));
 
--- Optional combined upload: signed agreement + driver's license in one file.
+-- Optional ISO upload spot for anything extra.
 alter table iso_docs drop constraint if exists iso_docs_kind_check;
-alter table iso_docs add constraint iso_docs_kind_check check (kind in ('w9','drivers_license','voided_check','iso_agreement','agreement_and_license'));
+alter table iso_docs add constraint iso_docs_kind_check check (kind in ('w9','drivers_license','voided_check','iso_agreement','optional'));
